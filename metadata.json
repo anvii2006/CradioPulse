@@ -1,0 +1,200 @@
+{
+  "project": "Real-Time ECG Arrhythmia Detection and Heart Monitoring System",
+  "dataset": "MIT-BIH Arrhythmia Database (PhysioNet mitdb 1.0.0)",
+  "split_protocol": "Inter-patient de Chazal et al. (2004) DS1/DS2 record-wise split",
+  "classes": [
+    "N",
+    "S",
+    "V",
+    "F"
+  ],
+  "feature_names": [
+    "rr_prev_sec",
+    "rr_next_sec",
+    "rr_local_mean_sec",
+    "rr_ratio_prev",
+    "rr_ratio_next",
+    "rr_diff_sec",
+    "heart_rate_bpm",
+    "r_amp",
+    "p_amp",
+    "q_amp",
+    "s_amp",
+    "t_amp",
+    "qrs_amplitude",
+    "p_to_r_ratio",
+    "t_to_r_ratio",
+    "qrs_width_ms",
+    "p_offset_ms",
+    "t_offset_ms",
+    "qr_slope",
+    "rs_slope",
+    "beat_mean",
+    "beat_std",
+    "beat_var",
+    "beat_min",
+    "beat_max",
+    "beat_ptp",
+    "beat_skew",
+    "beat_kurtosis",
+    "beat_energy",
+    "beat_rms",
+    "beat_abs_mean",
+    "zero_crossings",
+    "seg_p_mean",
+    "seg_q_mean",
+    "seg_r_mean",
+    "seg_st_mean",
+    "seg_t_mean"
+  ],
+  "num_features": 37,
+  "sampling_rate_hz": 360,
+  "samples_before_r": 90,
+  "samples_after_r": 162,
+  "ds1_train_records": [
+    "101",
+    "106",
+    "108",
+    "109",
+    "112",
+    "114",
+    "115",
+    "116",
+    "118",
+    "119",
+    "122",
+    "124",
+    "201",
+    "203",
+    "205",
+    "207",
+    "208",
+    "209",
+    "215",
+    "220",
+    "223",
+    "230"
+  ],
+  "ds2_test_records": [
+    "100",
+    "103",
+    "105",
+    "111",
+    "113",
+    "117",
+    "121",
+    "123",
+    "200",
+    "202",
+    "210",
+    "212",
+    "213",
+    "214",
+    "219",
+    "221",
+    "222",
+    "228",
+    "231",
+    "232",
+    "233",
+    "234"
+  ],
+  "train_samples": 50994,
+  "test_samples": 49685,
+  "train_distribution": {
+    "N": 45848,
+    "S": 944,
+    "V": 3788,
+    "F": 414
+  },
+  "test_distribution": {
+    "N": 44240,
+    "S": 1837,
+    "V": 3220,
+    "F": 388
+  },
+  "svm_subsample_distribution": {
+    "N": 7500,
+    "F": 414,
+    "V": 3788,
+    "S": 944
+  },
+  "svm_subsample_size": 12646,
+  "train_times_sec": {
+    "Random Forest": 3.7,
+    "SVM (RBF)": 2.01
+  },
+  "cv_metrics": {
+    "Random Forest": {
+      "n_splits": 5,
+      "train_acc_folds": [
+        0.9970271903323262,
+        0.9974153340741099,
+        0.9985300142178952,
+        0.9978440171475845,
+        0.9975387397342843
+      ],
+      "val_acc_folds": [
+        0.9646532903628235,
+        0.9697790746144227,
+        0.8537432873539013,
+        0.9595677622692481,
+        0.9642122215263488
+      ],
+      "train_f1_folds": [
+        0.9814880414123199,
+        0.9830687045395716,
+        0.9882117822487755,
+        0.9880171947096084,
+        0.9841041752524823
+      ],
+      "val_f1_folds": [
+        0.4697163189951333,
+        0.5158632214586825,
+        0.44917713801401093,
+        0.6635136040299636,
+        0.4792934452787867
+      ],
+      "train_acc_mean": 0.9976710591012401,
+      "val_acc_mean": 0.9423911272253489,
+      "train_f1_mean": 0.9849779796325515,
+      "val_f1_mean": 0.5155127455553152
+    },
+    "SVM (RBF)": {
+      "n_splits": 5,
+      "train_acc_folds": [
+        0.9695468277945619,
+        0.9634523406927871,
+        0.9844326095862351,
+        0.9770613452330217,
+        0.9782756109199588
+      ],
+      "val_acc_folds": [
+        0.7994594032643726,
+        0.9607127969987495,
+        0.6134568811203538,
+        0.910220621341738,
+        0.8137246130446453
+      ],
+      "train_f1_folds": [
+        0.8287546654781776,
+        0.789155897198088,
+        0.8966152701478333,
+        0.770945087281129,
+        0.8656148776107907
+      ],
+      "val_f1_folds": [
+        0.35389030284307843,
+        0.47601330761401517,
+        0.35266291955695483,
+        0.6848450772749626,
+        0.40200796003776074
+      ],
+      "train_acc_mean": 0.9745537468453129,
+      "val_acc_mean": 0.8195148631539718,
+      "train_f1_mean": 0.8302171595432037,
+      "val_f1_mean": 0.4538839134653544
+    }
+  },
+  "total_pipeline_time_sec": 67.97
+}

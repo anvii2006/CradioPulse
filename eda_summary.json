@@ -1,0 +1,42 @@
+{
+  "num_records": 48,
+  "sampling_frequency_hz": 360,
+  "total_samples_per_channel": 31200000,
+  "total_duration_hours": 24.07,
+  "total_annotations": 112647,
+  "total_aami_beats": 109494,
+  "normal_beats": 90631,
+  "abnormal_beats": 18863,
+  "normal_pct": 82.77,
+  "abnormal_pct": 17.23,
+  "aami_counts": {
+    "N": 90631,
+    "S": 2781,
+    "V": 7236,
+    "F": 803,
+    "Q": 8043
+  },
+  "top_raw_symbols": {
+    "N": 75052,
+    "L": 8075,
+    "R": 7259,
+    "V": 7130,
+    "/": 7028,
+    "A": 2546,
+    "+": 1291,
+    "f": 982,
+    "F": 803,
+    "~": 616,
+    "!": 472,
+    "\"": 437,
+    "j": 229,
+    "x": 193,
+    "a": 150
+  },
+  "aggregate_signal_stats": {
+    "mean_of_record_means_mv": -0.3339,
+    "mean_variance_mv2": 0.1558,
+    "global_min_mv": -5.12,
+    "global_max_mv": 5.115
+  }
+}

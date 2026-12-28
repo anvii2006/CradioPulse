@@ -1,0 +1,153 @@
+{
+  "perturbation_cases": [
+    {
+      "record_id": "100",
+      "true_class": "N",
+      "experiment": "Gaussian Noise",
+      "param": 0.6,
+      "orig_pred": "N",
+      "orig_conf": 0.9871,
+      "mod_pred": "N",
+      "mod_conf": 0.9954,
+      "changed": false,
+      "explanation": "Added zero-mean Gaussian noise (sigma = 0.60x signal std). High-frequency noise alters zero crossings, energy, variance, slopes, and QRS amplitude estimates; strong noise overwhelms the bandpass/smoothing filters and can push beats toward abnormal classes.",
+      "fs": 360
+    },
+    {
+      "record_id": "100",
+      "true_class": "N",
+      "experiment": "Powerline Interference (50/60 Hz)",
+      "param": 1.0,
+      "orig_pred": "N",
+      "orig_conf": 0.9871,
+      "mod_pred": "N",
+      "mod_conf": 0.9911,
+      "changed": false,
+      "explanation": "Added 60 Hz sinusoidal powerline interference (amplitude = 1.00x std). Because our preprocessing includes a 60 Hz notch filter, moderate hum is strongly suppressed \u2014 showing why notch filtering is essential in real-world ECG monitors.",
+      "fs": 360
+    },
+    {
+      "record_id": "100",
+      "true_class": "N",
+      "experiment": "Amplitude Scaling",
+      "param": 3.0,
+      "orig_pred": "N",
+      "orig_conf": 0.9871,
+      "mod_pred": "N",
+      "mod_conf": 0.9871,
+      "changed": false,
+      "explanation": "Scaled raw signal amplitude by 3.00x. Because z-score normalization divides by standard deviation, pure linear scaling leaves normalized shape largely invariant \u2014 demonstrating why normalization protects against sensor gain differences across devices! (Near-zero scaling, however, causes numerical instability.)",
+      "fs": 360
+    },
+    {
+      "record_id": "100",
+      "true_class": "N",
+      "experiment": "Modify Heartbeat Interval (RR)",
+      "param": 0.45,
+      "orig_pred": "N",
+      "orig_conf": 0.9871,
+      "mod_pred": "V",
+      "mod_conf": 0.4756,
+      "changed": true,
+      "explanation": "Scaled RR interval by 0.45x (simulated HR ~ 156 BPM). RR-ratio features are among the strongest predictors for ectopic beats (S and V): a sudden short RR interval mimics a premature beat (PAC/PVC), causing the model to shift its prediction.",
+      "fs": 360
+    },
+    {
+      "record_id": "100",
+      "true_class": "N",
+      "experiment": "Inverted Polarity",
+      "param": 1.0,
+      "orig_pred": "N",
+      "orig_conf": 0.9871,
+      "mod_pred": "N",
+      "mod_conf": 0.7433,
+      "changed": false,
+      "explanation": "Inverted the entire ECG waveform (simulating swapped electrode leads!). Inverted QRS morphology drastically flips R-peak amplitude, Q/S depths, QR/RS slopes, and skewness, often misleading the classifier into flagging a normal beat as Ventricular Ectopic (V).",
+      "fs": 360
+    },
+    {
+      "record_id": "100",
+      "true_class": "N",
+      "experiment": "Flatline / Sensor Disconnect",
+      "param": 1.0,
+      "orig_pred": "N",
+      "orig_conf": 0.9871,
+      "mod_pred": "N",
+      "mod_conf": 0.7644,
+      "changed": false,
+      "explanation": "Simulated a detached electrode / near-flatline signal with tiny thermal noise. Z-score normalization amplifies tiny residual noise into full-scale jagged waves, demonstrating a classic real-world ML failure mode \u2014 production monitors MUST include a lead-off signal quality check!",
+      "fs": 360
+    }
+  ],
+  "noise_robustness_sweep": {
+    "record_id": "200",
+    "noise_levels": [
+      0.0,
+      0.25,
+      0.5,
+      1.0,
+      1.5,
+      2.0,
+      3.0
+    ],
+    "accuracies": [
+      0.8367,
+      0.8533,
+      0.8633,
+      0.8433,
+      0.8467,
+      0.8,
+      0.72
+    ]
+  },
+  "unexpected_paced_records": [
+    {
+      "record_id": "102",
+      "lead": "V5",
+      "beats_tested": 200,
+      "true_paced_or_Q_pct": 94.5,
+      "predicted_counts": {
+        "N": 181,
+        "S": 0,
+        "V": 19,
+        "F": 0
+      }
+    },
+    {
+      "record_id": "104",
+      "lead": "V5",
+      "beats_tested": 200,
+      "true_paced_or_Q_pct": 93.0,
+      "predicted_counts": {
+        "N": 198,
+        "S": 0,
+        "V": 2,
+        "F": 0
+      }
+    },
+    {
+      "record_id": "107",
+      "lead": "MLII",
+      "beats_tested": 200,
+      "true_paced_or_Q_pct": 98.5,
+      "predicted_counts": {
+        "N": 185,
+        "S": 0,
+        "V": 15,
+        "F": 0
+      }
+    },
+    {
+      "record_id": "217",
+      "lead": "MLII",
+      "beats_tested": 200,
+      "true_paced_or_Q_pct": 80.5,
+      "predicted_counts": {
+        "N": 168,
+        "S": 0,
+        "V": 32,
+        "F": 0
+      }
+    }
+  ]
+}
