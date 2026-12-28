@@ -20,13 +20,12 @@ import streamlit as st
 from preprocessing import (
     AAMI_FULL_NAMES,
     DS2_TEST_RECORDS,
-    PACED_EXCLUDED_RECORDS,
     SAMPLES_BEFORE_R,
     compute_signal_stats,
-    load_mitdb_record,
 )
 from realtime_simulator import (
     load_inference_bundle,
+    load_cached_mitdb_record,
     analyze_ecg_signal,
     prepare_realtime_stream,
 )
@@ -180,16 +179,26 @@ def kpi_card(label: str, value: str, sub: str = "", value_color: str = "#0F172A"
     )
 
 
-def load_json_if_exists(path: Path) -> dict | None:
-    if path.exists():
-        with open(path) as f:
+@st.cache_data(show_spinner=False)
+def _load_json_cached(path_str: str) -> dict | None:
+    p = Path(path_str)
+    if p.exists():
+        with open(p, encoding="utf-8") as f:
             return json.load(f)
     return None
 
 
-@st.cache_resource
-def get_cached_model_bundle(model_name: str):
-    return load_inference_bundle(model_name)
+def load_json_if_exists(path: Path) -> dict | None:
+    return _load_json_cached(str(path))
+
+
+@st.cache_data(show_spinner=False)
+def get_sample_record_csv_bytes(record_id: str = "200", duration_sec: int = 12) -> bytes:
+    """Build and cache downloadable sample CSV bytes from a real MIT-BIH record."""
+    raw_s, fs_s, _, _ = load_cached_mitdb_record(record_id)
+    n_samples = min(len(raw_s), int(fs_s * duration_sec))
+    sample_df = pd.DataFrame({"time_sec": np.arange(n_samples) / fs_s, "ecg_mv": raw_s[:n_samples]})
+    return sample_df.to_csv(index=False).encode("utf-8")
 
 
 def init_session_state():
@@ -200,6 +209,10 @@ def init_session_state():
         "session_alerts": [],
         "last_stream_result": None,
         "last_upload_result": None,
+        "last_upload_key": None,
+        "last_experiment_result": None,
+        "last_experiment_config": None,
+        "live_stress_suite": None,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -278,6 +291,7 @@ def make_ecg_plotly_figure(
         xaxis={"gridcolor": grid, "zerolinecolor": grid},
         yaxis={"gridcolor": grid, "zerolinecolor": grid},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
+        uirevision=title,
     )
     return fig
 
@@ -451,7 +465,7 @@ def render_live_monitoring_page(selected_model: str, models_ready: bool, dataset
     with c3:
         duration_sec = st.slider("Stream Duration (sec)", min_value=10, max_value=45, value=20, step=5)
     with c4:
-        chunk_speed = st.slider("Refresh Delay (sec)", min_value=0.05, max_value=0.6, value=0.20, step=0.05)
+        chunk_speed = st.slider("Refresh Delay (sec)", min_value=0.10, max_value=0.80, value=0.25, step=0.05)
 
     start_btn = st.button("▶ Start Live ECG Stream", type="primary")
 
@@ -477,6 +491,8 @@ def render_live_monitoring_page(selected_model: str, models_ready: bool, dataset
         total_len = len(proc)
         window_samples = int(8 * fs)   # 8-second oscilloscope sweep window
         chunk_samples = int(1.0 * fs)  # 1-second chunk per tick
+        last_revealed_count = -1
+        chart_title = f"LIVE Monitor — MIT-BIH Record {rec_id} ({stream_data['lead']}) | Model: {selected_model}"
 
         for end_idx in range(chunk_samples, total_len + chunk_samples, chunk_samples):
             cur_end = min(end_idx, total_len)
@@ -494,7 +510,7 @@ def render_live_monitoring_page(selected_model: str, models_ready: bool, dataset
             n_norm = sum(1 for p in revealed if not p["is_abnormal"])
             n_abn = sum(1 for p in revealed if p["is_abnormal"])
             latest = revealed[-1] if revealed else None
-            avg_lat = np.mean([p["latency_ms"] for p in revealed]) if revealed else 0.0
+            avg_lat = float(np.mean([p["latency_ms"] for p in revealed])) if revealed else 0.0
             hr_now = latest["heart_rate_bpm"] if latest else 0.0
 
             with kpi_placeholder.container():
@@ -514,37 +530,40 @@ def render_live_monitoring_page(selected_model: str, models_ready: bool, dataset
                 sig_slice,
                 fs=fs,
                 predictions=in_window,
-                title=f"LIVE Monitor — MIT-BIH Record {rec_id} ({stream_data['lead']}) | Model: {selected_model}",
+                title=chart_title,
                 dark_monitor=True,
                 time_offset=start_sec + win_start / fs,
             )
             chart_placeholder.plotly_chart(fig, width="stretch")
 
-            if latest and latest["is_abnormal"]:
-                status_placeholder.error(
-                    f"⚠️ **ALERT:** Abnormal heartbeat detected at {start_sec + latest['time_sec']:.2f}s — "
-                    f"**{latest['pred_name']} ({latest['pred_class']})** | Confidence: {latest['confidence']*100:.1f}% | "
-                    f"(Algorithmic prediction, NOT a medical diagnosis)"
-                )
-            else:
-                status_placeholder.success(
-                    f"✓ Monitoring active — Latest beat normal | Chunk up to {start_sec + cur_end/fs:.1f}s"
-                )
+            # Only redraw status banner & table when a new beat arrives (cuts WebSocket/CPU traffic)
+            if len(revealed) != last_revealed_count:
+                last_revealed_count = len(revealed)
+                if latest and latest["is_abnormal"]:
+                    status_placeholder.error(
+                        f"⚠️ **ALERT:** Abnormal heartbeat detected at {start_sec + latest['time_sec']:.2f}s — "
+                        f"**{latest['pred_name']} ({latest['pred_class']})** | Confidence: {latest['confidence']*100:.1f}% | "
+                        f"(Algorithmic prediction, NOT a medical diagnosis)"
+                    )
+                else:
+                    status_placeholder.success(
+                        f"✓ Monitoring active — Latest beat normal | Chunk up to {start_sec + cur_end/fs:.1f}s"
+                    )
 
-            if revealed:
-                recent_df = pd.DataFrame([
-                    {
-                        "Beat #": p["beat_index"],
-                        "Time (s)": round(start_sec + p["time_sec"], 2),
-                        "Class": p["pred_class"],
-                        "Category": p["pred_name"],
-                        "Confidence": f"{p['confidence']*100:.1f}%",
-                        "HR (BPM)": p["heart_rate_bpm"],
-                        "Latency (ms)": p["latency_ms"],
-                    }
-                    for p in revealed[-8:][::-1]
-                ])
-                table_placeholder.dataframe(recent_df, hide_index=True, width="stretch")
+                if revealed:
+                    recent_df = pd.DataFrame([
+                        {
+                            "Beat #": p["beat_index"],
+                            "Time (s)": round(start_sec + p["time_sec"], 2),
+                            "Class": p["pred_class"],
+                            "Category": p["pred_name"],
+                            "Confidence": f"{p['confidence']*100:.1f}%",
+                            "HR (BPM)": p["heart_rate_bpm"],
+                            "Latency (ms)": p["latency_ms"],
+                        }
+                        for p in revealed[-8:][::-1]
+                    ])
+                    table_placeholder.dataframe(recent_df, hide_index=True, width="stretch")
 
             if cur_end >= total_len:
                 break
@@ -581,20 +600,19 @@ def render_ecg_analysis_page(selected_model: str, models_ready: bool):
     with c3:
         notch = st.selectbox("Notch Filter (Powerline)", [60.0, 50.0, 0.0], format_func=lambda x: f"{int(x)} Hz" if x > 0 else "Disabled")
 
-    # Provide a ready-to-download sample CSV from real MIT-BIH Record 200
+    # Provide a ready-to-download sample CSV from real MIT-BIH Record 200 (cached)
     with st.expander("Need a test file? Generate & download a real MIT-BIH sample CSV"):
         if (DATASET_DIR / "200.hea").exists():
-            raw_s, fs_s, lead_s, _ = load_mitdb_record("200")
-            sample_df = pd.DataFrame({"time_sec": np.arange(fs_s * 12) / fs_s, "ecg_mv": raw_s[: fs_s * 12]})
             st.download_button(
                 "⬇ Download Sample MIT-BIH Record 200 (12 sec, CSV)",
-                data=sample_df.to_csv(index=False).encode("utf-8"),
+                data=get_sample_record_csv_bytes("200", 12),
                 file_name="mitbih_record_200_sample.csv",
                 mime="text/csv",
             )
 
     if uploaded is not None:
         try:
+            chosen_col = None
             if uploaded.name.endswith(".csv"):
                 df = pd.read_csv(uploaded)
                 # Prefer column named ecg/signal/mlii/voltage, else last numeric column
@@ -626,17 +644,22 @@ def render_ecg_analysis_page(selected_model: str, models_ready: bool):
                 st.warning("Signal is too short (need at least ~1.5 seconds of ECG data).")
                 return
 
-            model, scaler = get_cached_model_bundle(selected_model)
-            res = analyze_ecg_signal(
-                raw_ecg,
-                fs=int(fs_in),
-                model=model,
-                scaler=scaler,
-                notch_freq=notch if notch > 0 else 0.0,
-                record_label=uploaded.name,
-            )
-            register_analysis_in_session(res)
-            st.session_state["last_upload_result"] = res
+            upload_key = (uploaded.name, uploaded.size, int(fs_in), float(notch), selected_model, chosen_col)
+            if st.session_state["last_upload_key"] == upload_key and st.session_state["last_upload_result"] is not None:
+                res = st.session_state["last_upload_result"]
+            else:
+                model, scaler = load_inference_bundle(selected_model)
+                res = analyze_ecg_signal(
+                    raw_ecg,
+                    fs=int(fs_in),
+                    model=model,
+                    scaler=scaler,
+                    notch_freq=notch if notch > 0 else 0.0,
+                    record_label=uploaded.name,
+                )
+                register_analysis_in_session(res)
+                st.session_state["last_upload_key"] = upload_key
+                st.session_state["last_upload_result"] = res
 
             k1, k2, k3, k4 = st.columns(4)
             with k1:
@@ -868,51 +891,124 @@ def render_experiments_page(selected_model: str, models_ready: bool, dataset_rea
             param = 1.0
             st.caption("No extra parameter needed.")
 
-    res = run_single_experiment(rec_id, target_cls, exp_type, float(param), model_name=selected_model)
+    cur_config = (rec_id, target_cls, exp_type, float(param), selected_model)
+    run_btn = st.button("▶ Run Experiment", type="primary")
 
-    # Prediction cards
-    p1, p2, p3 = st.columns(3)
-    with p1:
-        kpi_card(
-            "Original Prediction",
-            f"{res['orig_pred']['pred_class']} ({res['orig_pred']['confidence']*100:.1f}%)",
-            f"True Label: {res['true_class']} — {res['orig_pred']['pred_name']}",
-            COLORS.get(res["orig_pred"]["pred_class"], "#0F172A"),
-        )
-    with p2:
-        kpi_card(
-            "Modified Prediction",
-            f"{res['mod_pred']['pred_class']} ({res['mod_pred']['confidence']*100:.1f}%)",
-            f"{res['mod_pred']['pred_name']}",
-            COLORS.get(res["mod_pred"]["pred_class"], "#0F172A"),
-        )
-    with p3:
-        verdict = "PREDICTION CHANGED" if res["prediction_changed"] else "PREDICTION STABLE"
-        v_col = "#DC2626" if res["prediction_changed"] else "#0EA5A4"
-        kpi_card("Effect of Modification", verdict, f"Model: {selected_model}", v_col)
+    if run_btn:
+        with st.spinner(f"Running '{exp_type}' on Record {rec_id} ({target_cls}) using {selected_model}..."):
+            res = run_single_experiment(rec_id, target_cls, exp_type, float(param), model_name=selected_model)
+        st.session_state["last_experiment_result"] = res
+        st.session_state["last_experiment_config"] = cur_config
 
-    st.info(f"**Why did this happen?** {res['explanation']}")
+    res = st.session_state["last_experiment_result"]
+    if res is None:
+        st.info("Select an ECG record, beat type, modification experiment, and strength above, then click **▶ Run Experiment** to execute on demand (saves CPU on Streamlit Cloud).")
+    else:
+        if st.session_state["last_experiment_config"] != cur_config:
+            st.warning("Parameters changed since the last run. Showing previous result — click **▶ Run Experiment** to update.")
 
-    # Original vs Modified plot
-    t_ms = (np.arange(len(res["orig_proc"])) - SAMPLES_BEFORE_R) * 1000.0 / res["fs"]
-    col_l, col_r = st.columns(2)
-    with col_l:
-        fig1 = go.Figure()
-        fig1.add_trace(go.Scatter(x=t_ms, y=res["orig_proc"], mode="lines", line={"color": "#0EA5A4", "width": 2.2}, name="Original (processed)"))
-        fig1.add_trace(go.Scatter(x=t_ms, y=res["mod_proc"], mode="lines", line={"color": "#DC2626", "width": 1.8, "dash": "dash"}, name="Modified (processed)"))
-        fig1.update_layout(title="Preprocessed Waveform: Original vs Modified", xaxis_title="Time rel. to R-peak (ms)", yaxis_title="z-score", height=340, paper_bgcolor="white")
-        st.plotly_chart(fig1, width="stretch")
-    with col_r:
-        fig2 = go.Figure()
-        fig2.add_trace(go.Scatter(x=t_ms, y=res["orig_raw"], mode="lines", line={"color": "#475569", "width": 2}, name="Original (raw mV)"))
-        fig2.add_trace(go.Scatter(x=t_ms, y=res["mod_raw"], mode="lines", line={"color": "#D97706", "width": 1.6, "dash": "dot"}, name="Modified (raw mV)"))
-        fig2.update_layout(title="Raw Signal Before Preprocessing (mV)", xaxis_title="Time rel. to R-peak (ms)", yaxis_title="Amplitude (mV)", height=340, paper_bgcolor="white")
-        st.plotly_chart(fig2, width="stretch")
+        # Prediction cards
+        p1, p2, p3 = st.columns(3)
+        with p1:
+            kpi_card(
+                "Original Prediction",
+                f"{res['orig_pred']['pred_class']} ({res['orig_pred']['confidence']*100:.1f}%)",
+                f"True Label: {res['true_class']} — {res['orig_pred']['pred_name']}",
+                COLORS.get(res["orig_pred"]["pred_class"], "#0F172A"),
+            )
+        with p2:
+            kpi_card(
+                "Modified Prediction",
+                f"{res['mod_pred']['pred_class']} ({res['mod_pred']['confidence']*100:.1f}%)",
+                f"{res['mod_pred']['pred_name']}",
+                COLORS.get(res["mod_pred"]["pred_class"], "#0F172A"),
+            )
+        with p3:
+            verdict = "PREDICTION CHANGED" if res["prediction_changed"] else "PREDICTION STABLE"
+            v_col = "#DC2626" if res["prediction_changed"] else "#0EA5A4"
+            kpi_card("Effect of Modification", verdict, f"Rec {res['record_id']} | {res['experiment_type']}", v_col)
+
+        st.info(f"**Why did this happen?** {res['explanation']}")
+
+        # Original vs Modified plot
+        t_ms = (np.arange(len(res["orig_proc"])) - SAMPLES_BEFORE_R) * 1000.0 / res["fs"]
+        col_l, col_r = st.columns(2)
+        with col_l:
+            fig1 = go.Figure()
+            fig1.add_trace(go.Scatter(x=t_ms, y=res["orig_proc"], mode="lines", line={"color": "#0EA5A4", "width": 2.2}, name="Original (processed)"))
+            fig1.add_trace(go.Scatter(x=t_ms, y=res["mod_proc"], mode="lines", line={"color": "#DC2626", "width": 1.8, "dash": "dash"}, name="Modified (processed)"))
+            fig1.update_layout(title="Preprocessed Waveform: Original vs Modified", xaxis_title="Time rel. to R-peak (ms)", yaxis_title="z-score", height=340, paper_bgcolor="white")
+            st.plotly_chart(fig1, width="stretch")
+        with col_r:
+            fig2 = go.Figure()
+            fig2.add_trace(go.Scatter(x=t_ms, y=res["orig_raw"], mode="lines", line={"color": "#475569", "width": 2}, name="Original (raw mV)"))
+            fig2.add_trace(go.Scatter(x=t_ms, y=res["mod_raw"], mode="lines", line={"color": "#D97706", "width": 1.6, "dash": "dot"}, name="Modified (raw mV)"))
+            fig2.update_layout(title="Raw Signal Before Preprocessing (mV)", xaxis_title="Time rel. to R-peak (ms)", yaxis_title="Amplitude (mV)", height=340, paper_bgcolor="white")
+            st.plotly_chart(fig2, width="stretch")
 
     st.divider()
     st.subheader("Pre-Computed Stress Tests Across Unseen & Unexpected Records")
     exp_saved = load_json_if_exists(OUTPUTS_DIR / "module6_experiments_results.json")
-    if exp_saved:
+
+    with st.expander("Re-run full stress-test suite live (Noise Sweep + Paced Records — optional)"):
+        st.caption("By default, pre-computed results from `outputs/module6_experiments_results.json` are displayed with zero CPU cost. Click below only if you want to recompute live for the selected model.")
+        if st.button("▶ Run Full Stress-Test Suite", key="run_full_suite_btn"):
+            with st.spinner(f"Running noise robustness sweep & paced-record tests ({selected_model})..."):
+                sweep = run_noise_robustness_sweep(selected_model, record_id="200", max_beats=300)
+                paced = run_unexpected_paced_record_test(selected_model)
+                st.session_state["live_stress_suite"] = {
+                    "model": selected_model,
+                    "noise_robustness_sweep": sweep,
+                    "unexpected_paced_records": paced,
+                }
+            st.success(f"Completed full stress-test suite for {selected_model}.")
+
+    active_suite = st.session_state["live_stress_suite"]
+    if active_suite is not None:
+        st.caption(f"Showing live computed results for **{active_suite['model']}** (cached in session).")
+        c_sw, c_pc = st.columns(2)
+        with c_sw:
+            sw = active_suite["noise_robustness_sweep"]
+            fig_sw = go.Figure()
+            fig_sw.add_trace(go.Scatter(
+                x=sw["noise_levels"],
+                y=[a * 100 for a in sw["accuracies"]],
+                mode="lines+markers+text",
+                text=[f"{a*100:.1f}%" for a in sw["accuracies"]],
+                textposition="top center",
+                line={"color": "#EF4444", "width": 2.5},
+                marker={"size": 8},
+                name="Accuracy",
+            ))
+            fig_sw.update_layout(
+                title=f"Noise Robustness Curve — Record {sw['record_id']} ({active_suite['model']})",
+                xaxis_title="Additive Gaussian Noise Level (× signal std)",
+                yaxis_title="Classification Accuracy (%)",
+                yaxis_range=[0, 108],
+                height=340,
+                paper_bgcolor="white",
+            )
+            st.plotly_chart(fig_sw, width="stretch")
+        with c_pc:
+            st.markdown("#### Unexpected Paced Records Test (Excluded from Training)")
+            st.caption("MIT-BIH records `102, 104, 107, 217` contain pacemaker spikes (class Q) never seen during training.")
+            st.dataframe(
+                pd.DataFrame([
+                    {
+                        "Record": item["record_id"],
+                        "Lead": item["lead"],
+                        "True Paced/Q %": f"{item['true_paced_or_Q_pct']}%",
+                        "Pred N": item["predicted_counts"]["N"],
+                        "Pred S": item["predicted_counts"]["S"],
+                        "Pred V": item["predicted_counts"]["V"],
+                        "Pred F": item["predicted_counts"]["F"],
+                    }
+                    for item in active_suite["unexpected_paced_records"]
+                ]),
+                hide_index=True,
+                width="stretch",
+            )
+    elif exp_saved:
         c_sw, c_pc = st.columns(2)
         with c_sw:
             img = OUTPUTS_DIR / "module6_noise_robustness.png"
